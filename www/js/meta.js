@@ -99,8 +99,12 @@
     },
     medalFor(score) { let m = 0; for (let i = 1; i < N.MEDALS.length; i++) if (score >= N.MEDALS[i].score) m = i; return m; },
     /* Records a finished Daily Special score. Rewards are granted once per medal level per day. */
-    recordDaily(score) {
-      const d = D(), sp = this.special(), medal = this.medalFor(score), prev = sp.medal;
+    recordDaily(score, runDay) {
+      const d = D(), sp = this.special();
+      if (runDay != null && runDay !== sp.day) {                     // the run started before midnight: today's medal needs today's drops
+        return { medal: 0, prev: sp.medal, improved: false, reward: { coins: 0, gems: 0 }, newBest: false, streak: sp.streak, stale: true };
+      }
+      const medal = this.medalFor(score), prev = sp.medal;
       d.special.best = Math.max(d.special.best, score);
       const out = { medal, prev, improved: medal > prev, reward: { coins: 0, gems: 0 }, newBest: score > sp.best, streak: sp.streak };
       if (medal > prev) {

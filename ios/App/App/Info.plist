@@ -75,6 +75,8 @@
 	<key>GADApplicationIdentifier</key>
 	<string>ca-app-pub-3940256099942544~1458002511</string>
 	<!-- Shown by the iOS App Tracking Transparency prompt (only if the app requests tracking authorization). -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Lets you save your Dim Sum Drop score cards to your photos.</string>
 	<key>NSUserTrackingUsageDescription</key>
 	<string>This identifier will be used to deliver ads that are more relevant to you. Your choice does not affect gameplay.</string>
 	<!--

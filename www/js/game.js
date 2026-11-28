@@ -100,7 +100,9 @@
       this.mergeQueue = []; this.boomQueue = [];
       this.mode = N.MODES[mode] ? mode : (this.mode || 'classic');
       N.Save.data.lastMode = this.mode;
+      this.day = N.Save.today();
       this.rng = this.mode === 'daily' ? N.Art.seeded(N.Meta.dailySeed()) : Math.random;
+      if (N.UI) { N.UI.lastBest = false; N.UI.lastDaily = null; }                      // per-run game-over flags never leak into a new run/mode
       this.fx = N.Meta.effects();
       this.chain = 0; this.pendingChili = 0; this.nextChiliAt = N.CHILI_EVERY; this.bestNoticed = false; this.endReason = null;
       this.rushLeft = N.RUSH.DURATION; this.orders = []; this.nextOrderAt = 0; this.orderSeq = 0; this.lastRushSec = 99; this.runOrders = 0; this.uiTickAt = 0;
@@ -314,14 +316,19 @@
       this.state = 'over'; this.countdown = null; this.timerText.setVisible(false); this.timerSub.setVisible(false);
       this.matter.world.pause();
       if (!this.bonusGiven && this.fx.runBonusCoins) { this.bonusGiven = true; this.runCoins += this.fx.runBonusCoins; d.coins += this.fx.runBonusCoins; }
-      let isBest = false, daily = null;
-      if (this.mode === 'classic') { isBest = this.score > d.best; if (isBest) d.best = this.score; }
-      else if (this.mode === 'rush') { isBest = this.score > d.bestRush; if (isBest) d.bestRush = this.score; }
-      else { daily = N.Meta.recordDaily(this.score); isBest = daily.newBest; }
-      if (!this.countedGame) { this.countedGame = true; d.stats.games++; }
-      N.Save.save();
+      const { isBest, daily } = this.recordResult();
       N.Haptics.fire('heavy');
       N.UI.gameOver({ isBest, daily, reason });
+    }
+    /** Saves this run's best / Daily medal / games played. Safe to call more than once per run. */
+    recordResult() {
+      const d = N.Save.data; let isBest = false, daily = null;
+      if (this.mode === 'classic') { isBest = this.score > d.best; if (isBest) d.best = this.score; }
+      else if (this.mode === 'rush') { isBest = this.score > d.bestRush; if (isBest) d.bestRush = this.score; }
+      else { daily = N.Meta.recordDaily(this.score, this.day); isBest = daily.newBest; }
+      if (!this.countedGame && this.score > 0) { this.countedGame = true; d.stats.games++; }
+      N.Save.save();
+      return { isBest, daily };
     }
     revive() {
       this.revived = true;
@@ -477,6 +484,8 @@
         this.processMerges();
         if (this.mode === 'rush') this.rushTick(delta);
         if (time >= this.uiTickAt) { this.uiTickAt = time + 200; N.UI.tick(this); }
+      }
+      if (playing && this.state === 'play') {                                            // rushTick may have ended the run this frame
         // 3-second red-line grace timer (never instant game over on drop)
         let danger = false;
         if (this.playClock >= this.dangerSuspendUntil) {

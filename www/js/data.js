@@ -3,7 +3,7 @@ window.NMM = window.NMM || {};
 (function (N) {
   'use strict';
 
-  N.VERSION = '1.0.0';
+  N.VERSION = '1.1.0';
   N.W = 540; N.H = 960; N.S = 2;                       // logical size; S = texture supersampling
   N.BOX = { x: 40, y: 205, w: 460, h: 620 };
   N.BOX.right = N.BOX.x + N.BOX.w; N.BOX.bottom = N.BOX.y + N.BOX.h;

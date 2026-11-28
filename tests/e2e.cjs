@@ -286,6 +286,8 @@ async function waitOverGone(p, ms = 4000) { await p.waitForFunction(() => docume
     await ev(p, '(s.rushLeft = 250, 1)'); await p.waitForFunction(() => /Time's up/.test(document.getElementById('sheet').innerText), null, { timeout: 4000 });
     ok("rush ends with Time's up (no revive offered)", !(await p.$('#reviveBtn')) && (await sheetText(p)).includes('order'));
     await p.screenshot({ path: `${SHOTS}/16-rush-end.png` });
+    if (await p.$('#doubleBtn')) { await p.click('#doubleBtn'); await waitOverGone(p); await sleep(150); }
+    ok("after 2x Coins, Rush still shows Time's up and offers no revive", /Time's up/.test(await sheetText(p)) && !(await p.$('#reviveBtn')) && (await ev(p, 's.state')) === 'over');
     ok('rush best saved separately', (await ev(p, 'd.bestRush')) === (await ev(p, 's.score')) && (await ev(p, 's.score')) > 0);
     // share flex card (web fallback = download)
     const card = await ev(p, '(()=>{ const c = N.Share.card("best", { score: 12345, mode: "rush" }).canvas; return [c.width, c.height]; })()');
@@ -322,6 +324,23 @@ async function waitOverGone(p, ms = 4000) { await p.waitForFunction(() => docume
     ok('next day has a different Daily Special', seqTomorrow !== seqA);
     await ev(p, '(s.newRun("daily"), s.score = 2100, s.gameOver("overflow"), 1)'); await sleep(100);
     ok('medal on consecutive day extends the medal streak to 2', (await ev(p, 'd.medalStreak.count')) === 2 && (await ev(p, 'd.special.medal')) === 1);
+    await p.context().close();
+    // switching mode mid-run keeps the run's result and never leaks game-over flags
+    p = await newPage(browser); await dismissSheet(p);
+    await ev(p, '(d.best = 1000, s.score = 0, s.addScore(4321), 1)');
+    await p.click('#modeBtn'); await p.click('.play[data-mode="rush"]'); await sleep(200);
+    ok('switching mode mid-run saves the Classic best', (await ev(p, 'd.best')) === 4321 && (await ev(p, 'd.stats.games')) === 1);
+    await ev(p, '(s.rushLeft = 8000, 1)'); await sleep(400);
+    ok('last 10 seconds of Rush pulse the timer', await p.evaluate(() => document.getElementById('modeBtn').classList.contains('hurry')));
+    await p.$eval('#modeBtn', b => b.click()); await p.click('.play[data-mode="classic"]'); await sleep(250);   // pulsing button never 'settles' for Playwright
+    ok('rush hurry style is cleared after leaving Rush', !(await p.evaluate(() => document.getElementById('modeBtn').classList.contains('hurry'))));
+    await ev(p, '(d.best = 99999, s.score = 0, s.addScore(50), N.UI.lastBest = true, 1)');
+    await p.click('#modeBtn'); await p.click('.play[data-mode="classic"]'); await sleep(200);
+    await ev(p, '(s.score = 5, s.gameOver("overflow"), 1)'); await sleep(150);
+    ok('a previous run\'s "new best" never leaks into the next mode', !/New best/i.test(await sheetText(p)) && !(await p.$('#shareBtn')));
+    await ev(p, '(N.UI.close(), s.newRun("daily"), s.day = s.day - 1, s.score = 9500, s.gameOver("overflow"), 1)'); await sleep(150);
+    ok('a Daily run that crossed midnight earns no medal for the new day', (await ev(p, 'd.special.medal')) === 0 && /started yesterday/.test(await sheetText(p)));
+    ok('no page errors in mode-switch flows', p.errs.length === 0, p.errs.slice(0, 3).join(' | '));
     await p.context().close();
     // save compatibility: a pre-v1.1 save keeps everything
     p = await newPage(browser, { storage: { nmm_save_v2: JSON.stringify({ v: 2, best: 7777, coins: 1234, gems: 56, upgrades: { steamer: 2 }, themes: { owned: ['wood', 'neon'], active: 'neon' }, stats: { merges: 40 } }) } });

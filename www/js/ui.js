@@ -53,7 +53,7 @@
       $('rankName').textContent = N.Meta.rank().name;
       $('strip').hidden = s.mode !== 'classic'; $('orders').hidden = s.mode !== 'rush'; $('medalRow').hidden = s.mode !== 'daily';
       if (s.mode === 'daily') this.renderMedals(s);
-      if (s.mode !== 'rush') $('modeName').textContent = N.MODES[s.mode].short;
+      if (s.mode !== 'rush') { $('modeName').textContent = N.MODES[s.mode].short; $('modeBtn').classList.remove('hurry'); }
       $('coins').textContent = fmt(d.coins);
       $('gems').textContent = fmt(d.gems);
       if (s.next) { const src = this.urls[s.keyOf(s.next)]; if ($('nextImg').getAttribute('src') !== src) $('nextImg').src = src; $('nextIce').hidden = !s.next.frozen; }
@@ -129,7 +129,10 @@
         ${card('daily', `<i class="medal big m${sp.medal || 0}"></i>`, `Today: ${fmt(sp.best)} · ${medalName} · streak ${sp.streak} day${sp.streak === 1 ? '' : 's'}`)}
       </div>${s.state === 'play' && s.score > 0 ? '<p class="fine">Starting a mode ends the current run. Coins you earned are kept.</p>' : ''}`;
       const el = this.open({ title: 'Choose a mode', html, cls: 'wide' });
-      el.querySelectorAll('.play').forEach(b => { b.onclick = () => { N.Sfx.click(); this.close(); this.scene.newRun(b.dataset.mode); this.toast(`${N.MODES[b.dataset.mode].name}: go!`); }; });
+      el.querySelectorAll('.play').forEach(b => { b.onclick = () => {
+        N.Sfx.click(); this.close();
+        const sc = this.scene; if (sc.state === 'play' && sc.score > 0) sc.recordResult();   // keep the abandoned run's best / Daily medal
+        sc.newRun(b.dataset.mode); this.toast(`${N.MODES[b.dataset.mode].name}: go!`); }; });
     },
 
     /* ---------- Chef Rank / profile */
@@ -421,7 +424,8 @@
     },
 
     /* ---------- game over flow */
-    gameOver({ isBest, daily = null, reason = 'overflow' }) {
+    gameOver({ isBest, daily = null, reason }) {
+      reason = reason || (this.scene && this.scene.endReason) || 'overflow';
       if (daily) this.lastDaily = daily; daily = daily || this.lastDaily;
       if (isBest) this.lastBest = true;
       const s = this.scene, d = D(), canRevive = !s.revived && reason === 'overflow', best = s.bestRef();
@@ -441,6 +445,7 @@
         : canRevive ? 'Watch an ad to clear the top 30% of dishes and keep cooking. You can revive once per run.' : 'Your stall is closing for the night.';
       const medalHtml = showMedal ? `<div class="medalwin"><i class="medal big m${daily.medal}"></i><div><b>${esc(N.MEDALS[daily.medal].name)}</b>
           <span>${daily.improved ? `New today! +${fmt(daily.reward.coins)} coins${daily.reward.gems ? `, +${daily.reward.gems} gems` : ''}` : 'Your best medal today'} · streak ${daily.streak}</span></div></div>`
+        : (daily && daily.stale) ? '<p class="fine">This Daily Special started yesterday, so it can\'t earn today\'s medal. Start a new Daily run for today\'s drops.</p>'
         : (s.mode === 'daily' ? `<p class="fine">Reach ${fmt(N.MEDALS[1].score)} for Bronze, ${fmt(N.MEDALS[2].score)} for Silver, ${fmt(N.MEDALS[3].score)} for Gold.</p>` : '');
       if (showMedal && daily.improved) { N.Sfx.medal(); daily.improved = false; }
       this.open({ title, closable: false, onBack: () => {}, text: sub,
