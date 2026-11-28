@@ -15,9 +15,10 @@
     <div id="ui">
       <div id="hud">
         <div class="scorebox">
-          <div class="score-lbl">SCORE</div>
+          <button id="rankChip" type="button" aria-label="Chef Rank and profile"><i class="star"></i><span id="rankName">Street Cart Rookie</span></button>
           <div id="score">0</div>
-          <div id="bestRow">BEST <span id="best">0</span></div>
+          <div id="bestRow"><span id="bestLbl">BEST</span> <span id="best">0</span></div>
+          <div id="bestBar" aria-hidden="true"><b></b></div>
         </div>
         <div class="wallet">
           <div class="pill" title="Coins"><i class="coin"></i><span id="coins">0</span></div>
@@ -30,7 +31,10 @@
         <div id="nextBox"><img id="nextImg" alt="Next dish"><span id="nextIce" hidden>ICED</span></div>
       </div>
       <div id="stripRow">
+        <button id="modeBtn" type="button" aria-label="Choose a game mode"><span id="modeName">Classic</span><i class="caret"></i></button>
         <button id="strip" type="button" aria-label="Open the dish album"></button>
+        <div id="orders" hidden aria-label="Customer orders"></div>
+        <div id="medalRow" hidden aria-label="Daily Special medal targets"></div>
         <button id="spiceBtn" type="button" aria-label="Load a Golden Spice wildcard"><img id="spiceImg" alt=""><span id="spiceCount">×0</span></button>
       </div>
       <div id="fever" hidden></div>
@@ -79,6 +83,7 @@
 <script src="js/audio.js"></script>
 <script src="js/art.js"></script>
 <script src="js/meta.js"></script>
+<script src="js/share.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/game.js"></script>
 <script src="js/main.js"></script>

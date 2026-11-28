@@ -95,7 +95,7 @@ async function waitOverGone(p, ms = 4000) { await p.waitForFunction(() => docume
     await ev(p, '(()=>{ for (const q of [...s.pieces]) s.removePiece(q); s.spawn({wild:true},240,790); s.spawn({tier:7},300,780); return 1; })()'); await sleep(1200);
     tiers = await ev(p, '[...s.pieces].map(q=>q.wild?"W":q.tier).join(",")');
     ok('wildcard upgrades Tier7 → Tier8', tiers === '8', tiers);
-    ok('wildcard cadence every 15th (Spice Jar Lv0)', await ev(p, '(()=>{ const g=s.genIndex; s.genIndex=0; const o=[]; for(let i=1;i<=30;i++) if(s.gen().wild) o.push(i); s.genIndex=g; return o.join(","); })()') === '15,30');
+    ok('wildcard cadence every 15th (Spice Jar Lv0)', await ev(p, '(()=>{ const g=s.genIndex; s.genIndex=0; s.pendingChili=0; const o=[]; for(let i=1;i<=30;i++) if(s.gen().wild) o.push(i); s.genIndex=g; return o.join(","); })()') === '15,30');
 
     /* 6. Frozen thaw */
     await ev(p, '(()=>{ for (const q of [...s.pieces]) s.removePiece(q); s.fz=s.spawn({tier:1,frozen:true},200,806); s.spawn({tier:1},222,780); return 1; })()'); await sleep(900);
@@ -128,7 +128,7 @@ async function waitOverGone(p, ms = 4000) { await p.waitForFunction(() => docume
     await boot(p, true); await dismissSheet(p);
     ok('upgrades persist across reload', await ev(p, 'd.upgrades.steamer === 1 && d.upgrades.spice === 2'));
     ok('theme persists across reload', await ev(p, 'd.themes.active === "neon" && s.bgImg.texture.key === "bg_neon"'));
-    ok('Spice Jar Lv2 → wildcard every 13', await ev(p, '(()=>{ const g=s.genIndex; s.genIndex=0; const o=[]; for(let i=1;i<=26;i++) if(s.gen().wild) o.push(i); s.genIndex=g; return o.join(","); })()') === '13,26');
+    ok('Spice Jar Lv2 → wildcard every 13', await ev(p, '(()=>{ const g=s.genIndex; s.genIndex=0; s.pendingChili=0; const o=[]; for(let i=1;i<=26;i++) if(s.gen().wild) o.push(i); s.genIndex=g; return o.join(","); })()') === '13,26');
     ok('Bamboo Steamer Lv1 → coinMult 1.1', await ev(p, 'Math.abs(s.fx.coinMult - 1.1) < 1e-9'));
 
     /* 9. Daily missions claim */
@@ -239,11 +239,100 @@ async function waitOverGone(p, ms = 4000) { await p.waitForFunction(() => docume
     ok('v1 save migrates', await ev(p, 'd.best === 4321 && d.coins >= 99 && d.adsRemoved === true && d.wildBank === 2'));
     await p.context().close();
 
+    /* 15. v1.1: modes, orders, daily special, chains, chili, rank, share, tap-through */
+    p = await newPage(browser); await dismissSheet(p);
+    const clear = '(()=>{ for (const q of [...s.pieces]) s.removePiece(q); return 1; })()';
+    ok('launch defaults straight into Classic', await ev(p, 's.mode === "classic" && s.state === "play"'));
+    ok('classic HUD: strip shown, orders/medals hidden', await p.evaluate(() => !document.getElementById('strip').hidden && document.getElementById('orders').hidden && document.getElementById('medalRow').hidden));
+    const blockers = async () => p.evaluate(() => { const c = document.querySelector('canvas').getBoundingClientRect(); const pts = [[.5,.45],[.3,.6],[.7,.75],[.5,.3]];
+      return pts.map(([fx, fy]) => document.elementFromPoint(c.left + c.width * fx, c.top + c.height * fy)).filter(el => el && el.tagName !== 'CANVAS').map(el => el.id || el.className); });
+    ok('hidden UI never blocks taps on the board', (await blockers()).length === 0, JSON.stringify(await blockers()));
+    // best milestone
+    await ev(p, '(d.best = 100, s.score = 0, s.bestNoticed = false, s.addScore(150), N.UI.refresh(), 1)');
+    ok('best-score milestone fires once and lights the bar', await ev(p, 's.bestNoticed && document.getElementById("bestRow").classList.contains("beat")'));
+    // chain reaction from one drop
+    await ev(p, clear); await ev(p, '(s.chain = 0, s.spawn({tier:2},270,800), s.spawn({tier:1},240,740), s.spawn({tier:1},262,740), 1)'); await sleep(1500);
+    ok('chain reaction counted within one drop (CHAIN x2+)', (await ev(p, 'd.stats.bestChain')) >= 2, `chain=${await ev(p, 's.chain')}`);
+    ok('drop resets the chain counter', await ev(p, '(s.nextDropAt = 0, s.drop(), s.chain === 0)'));
+    // chili boost
+    await ev(p, clear); await ev(p, '(s.score = 2990, s.nextChiliAt = 3000, s.pendingChili = 0, s.addScore(20), 1)');
+    ok('score milestone queues a Chili Boost', await ev(p, 's.pendingChili === 1 && s.gen().chili === true'));
+    await ev(p, '(()=>{ [5,4,5,4,5].forEach((t,i) => s.spawn({tier:t}, 90+i*90, 790)); return 1; })()'); await sleep(1200);
+    await ev(p, '(()=>{ const orig = s.explode.bind(s); s.explode = q => { const r = orig(q); window.__vel = [...s.pieces].filter(z => Math.hypot(z.body.position.x - q.body.position.x, z.body.position.y - q.body.position.y) < 300).map(z => z.body.velocity.y); return r; }; s.spawn({chili:true}, 270, 640); return 1; })()');
+    await p.waitForFunction(() => window.__vel, null, { timeout: 4000 }).catch(() => {}); await sleep(300);
+    const vel = await p.evaluate(() => window.__vel || []);
+    ok('chili detonates and throws every nearby piece upward', vel.length >= 2 && vel.every(v => v < -3) && await ev(p, '![...s.pieces].some(q => q.chili)'), JSON.stringify(vel.map(v => +v.toFixed(1))));
+    // chef rank
+    await ev(p, '(d.stats.totalScore = 4990, d.rank = 0, s.addScore(20), N.UI.refresh(), 1)');
+    ok('chef rank-up updates the HUD badge', (await p.textContent('#rankName')) === 'Dumpling Apprentice');
+    await p.click('#rankChip'); await sleep(100);
+    ok('profile shows rank progress and stats', (await sheetText(p)).includes('lifetime points') && (await sheetText(p)).includes('BEST CHAIN'));
+    await p.screenshot({ path: `${SHOTS}/13-profile.png` }); await dismissSheet(p);
+    // mode switcher → Order Rush
+    await p.click('#modeBtn'); await sleep(100); await p.screenshot({ path: `${SHOTS}/14-modes.png` });
+    await p.click('.play[data-mode="rush"]'); await sleep(1700);
+    ok('Order Rush starts with orders and a 90s clock', await ev(p, 's.mode === "rush" && s.orders.length >= 1 && s.rushLeft < 90000 && s.rushLeft > 85000'));
+    ok('rush HUD: timer in mode pill, order tickets shown, strip hidden', /^1:2\d$|^1:30$/.test(await p.innerText('#modeName')) && await p.evaluate(() => !document.getElementById('orders').hidden && document.getElementById('strip').hidden && document.querySelectorAll('#orders .order').length >= 1));
+    await p.screenshot({ path: `${SHOTS}/15-rush.png` });
+    ok('rush: hidden UI never blocks the board', (await blockers()).length === 0);
+    await ev(p, clear);
+    await ev(p, '(()=>{ s.orders = [Object.assign(N.orderFor(4, 0), { id: 900, left: 20000 })]; s.nextOrderAt = s.playClock + 60000; return 1; })()');
+    const coinsR = await ev(p, 'd.coins');
+    await ev(p, '(s.spawn({tier:3},250,800), s.spawn({tier:3},290,800), 1)'); await sleep(1200);
+    ok('filling an order serves the dish (removed from steamer) and pays out', await ev(p, '!s.orders.some(o=>o.id===900) && s.runOrders === 1 && ![...s.pieces].some(q=>q.tier===4)') && (await ev(p, 'd.coins')) > coinsR);
+    const left0 = await ev(p, 's.rushLeft');
+    await ev(p, '(()=>{ s.orders = [Object.assign(N.orderFor(6, 0), { id: 901, left: 60 })]; return 1; })()'); await sleep(400);
+    ok('missed order costs 5 seconds', (left0 - (await ev(p, 's.rushLeft'))) > 4800 && !(await ev(p, 's.orders.some(o=>o.id===901)')));
+    await ev(p, '(s.rushLeft = 250, 1)'); await p.waitForFunction(() => /Time's up/.test(document.getElementById('sheet').innerText), null, { timeout: 4000 });
+    ok("rush ends with Time's up (no revive offered)", !(await p.$('#reviveBtn')) && (await sheetText(p)).includes('order'));
+    await p.screenshot({ path: `${SHOTS}/16-rush-end.png` });
+    ok('rush best saved separately', (await ev(p, 'd.bestRush')) === (await ev(p, 's.score')) && (await ev(p, 's.score')) > 0);
+    // share flex card (web fallback = download)
+    const card = await ev(p, '(()=>{ const c = N.Share.card("best", { score: 12345, mode: "rush" }).canvas; return [c.width, c.height]; })()');
+    ok('flex card renders at 1080×1350', card[0] === 1080 && card[1] === 1350);
+    const dl = p.waitForEvent('download', { timeout: 6000 }).catch(() => null);
+    await p.click('#shareBtn'); const download = await dl; await waitOverGone(p, 6000);
+    ok('Share button produces a PNG (browser download fallback)', !!download && /\.png$/.test(download.suggestedFilename()), download && download.suggestedFilename());
+    ok('share leaves the game-over card in place', /Time's up/.test(await sheetText(p)));
+    await p.click('#modeBtn2'); await sleep(300);
+    ok('Change mode from game over opens the mode picker', (await sheetText(p)).includes('Choose a mode'));
+    // Daily Special: determinism, medals, rewards
+    await p.click('.play[data-mode="daily"]'); await sleep(200);
+    const seqA = await ev(p, '(()=>{ s.newRun("daily"); const o=[]; for(let i=0;i<20;i++){ const g=s.gen(); o.push(g.wild?"W":g.tier); } return o.join(","); })()');
+    const seqB = await ev(p, '(()=>{ s.newRun("daily"); const o=[]; for(let i=0;i<20;i++){ const g=s.gen(); o.push(g.wild?"W":g.tier); } return o.join(","); })()');
+    ok('Daily Special drop sequence is deterministic for the date', seqA === seqB, seqA);
+    const seqC = await ev(p, '(()=>{ s.newRun("classic"); const o=[]; for(let i=0;i<20;i++){ const g=s.gen(); o.push(g.wild?"W":g.tier); } return o.join(","); })()');
+    ok('Classic is not locked to the daily sequence', seqC !== seqA);
+    await ev(p, '(s.newRun("daily"), 1)'); await sleep(300);
+    ok('daily HUD shows medal targets', await p.evaluate(() => !document.getElementById('medalRow').hidden && document.querySelectorAll('#medalRow .mchip').length === 3));
+    const before = await ev(p, '({ c: d.coins, g: d.gems })');
+    await ev(p, '(s.score = 5200, s.gameOver("overflow"), 1)'); await sleep(200);
+    const after = await ev(p, '({ c: d.coins, g: d.gems, medal: d.special.medal, tot: d.medalTotals, st: d.medalStreak.count })');
+    ok('Silver medal earned with Bronze+Silver rewards', after.medal === 2 && after.c - before.c === 180 && after.g - before.g === 10 && after.tot.bronze === 1 && after.tot.silver === 1, JSON.stringify(after));
+    ok('medal streak starts at 1', after.st === 1);
+    ok('daily game-over shows medal + Share my medal', (await sheetText(p)).includes('Silver Chef') && !!(await p.$('#shareBtn')));
+    await p.screenshot({ path: `${SHOTS}/17-daily-medal.png` });
+    await ev(p, '(N.UI.close(), s.state="play", s.score = 5300, s.gameOver("overflow"), 1)'); await sleep(100);
+    ok('same medal again today grants nothing extra', (await ev(p, 'd.coins')) === after.c && (await ev(p, 'd.medalTotals.silver')) === 1);
+    const dailyStore = await p.evaluate(() => ({ ...localStorage }));
+    ok('no page errors in v1.1 flows', p.errs.length === 0, p.errs.slice(0, 3).join(' | '));
+    await p.context().close();
+    p = await newPage(browser, { time: new Date(+T0 + DAY), storage: dailyStore }); await dismissSheet(p);
+    const seqTomorrow = await ev(p, '(()=>{ s.newRun("daily"); const o=[]; for(let i=0;i<20;i++){ const g=s.gen(); o.push(g.wild?"W":g.tier); } return o.join(","); })()');
+    ok('next day has a different Daily Special', seqTomorrow !== seqA);
+    await ev(p, '(s.newRun("daily"), s.score = 2100, s.gameOver("overflow"), 1)'); await sleep(100);
+    ok('medal on consecutive day extends the medal streak to 2', (await ev(p, 'd.medalStreak.count')) === 2 && (await ev(p, 'd.special.medal')) === 1);
+    await p.context().close();
+    // save compatibility: a pre-v1.1 save keeps everything
+    p = await newPage(browser, { storage: { nmm_save_v2: JSON.stringify({ v: 2, best: 7777, coins: 1234, gems: 56, upgrades: { steamer: 2 }, themes: { owned: ['wood', 'neon'], active: 'neon' }, stats: { merges: 40 } }) } });
+    ok('pre-v1.1 save loads unchanged with new defaults', await ev(p, 'd.best === 7777 && d.coins >= 1234 && d.upgrades.steamer === 2 && d.themes.active === "neon" && d.stats.merges === 40 && d.bestRush === 0 && d.special.medal === 0 && d.medalTotals.gold === 0'));
+    await p.context().close();
+
     /* 14. Layout: no overlaps / clipping at 390×844 and 360×640 */
     for (const vp of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { width: 412, height: 915 }]) {
       const ctx = await browser.newContext({ viewport: vp }); const q = await ctx.newPage(); await q.clock.setFixedTime(T0);
       await boot(q); await q.evaluate(() => { const x = document.querySelector('#sheet .x'); x && x.click(); });
-      const rects = await q.evaluate(() => ['#score', '.wallet', '.icons', '#nextBox', '#strip', '#spiceBtn', '#btnToss', '#btnSwap', '#btnEat', '#btnShop'].map(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return { sel, l: r.left, t: r.top, r: r.right, b: r.bottom }; }));
+      const rects = await q.evaluate(() => ['#rankChip', '#score', '.wallet', '.icons', '#nextBox', '#modeBtn', '#strip', '#spiceBtn', '#btnToss', '#btnSwap', '#btnEat', '#btnShop'].map(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return { sel, l: r.left, t: r.top, r: r.right, b: r.bottom }; }));
       const inView = rects.every(r => r.l >= 0 && r.t >= 0 && r.r <= vp.width + 0.5 && r.b <= vp.height + 0.5);
       let overlap = null;
       for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) { const a = rects[i], b = rects[j]; if (a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1) overlap = `${a.sel}×${b.sel}`; }
@@ -252,6 +341,15 @@ async function waitOverGone(p, ms = 4000) { await p.waitForFunction(() => docume
       ok(`layout ${vp.width}×${vp.height}: no overlapping controls`, !overlap, overlap || '');
       ok(`layout ${vp.width}×${vp.height}: no clipped labels`, clipped.length === 0, clipped.join(','));
       await q.screenshot({ path: `${SHOTS}/12-layout-${vp.width}x${vp.height}.png` });
+      for (const mode of ['rush', 'daily']) {
+        await q.evaluate(m => NMM.game.newRun(m), mode); await sleep(1600);
+        const row = await q.evaluate(m => { const sel = m === 'rush' ? '#orders' : '#medalRow'; const r = document.querySelector(sel).getBoundingClientRect();
+          const kids = [...document.querySelectorAll(sel + ' > *')].map(e => e.getBoundingClientRect()); const sp = document.getElementById('spiceBtn').getBoundingClientRect();
+          return { inside: r.left >= 0 && r.right <= innerWidth + .5, noSpill: kids.every(k => k.right <= r.right + 1 && k.left >= r.left - 1), clearOfSpice: r.right <= sp.left + 1,
+            clipped: [...document.querySelectorAll(sel + ' b, #modeName')].filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis').length }; }, mode);
+        ok(`layout ${vp.width}×${vp.height} ${mode}: HUD row fits`, row.inside && row.noSpill && row.clearOfSpice && row.clipped === 0, JSON.stringify(row));
+        await q.screenshot({ path: `${SHOTS}/12-layout-${vp.width}x${vp.height}-${mode}.png` });
+      }
       await ctx.close();
     }
   } catch (e) {

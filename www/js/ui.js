@@ -24,6 +24,8 @@
       $('btnGear').onclick = guard(() => this.settings());
       $('btnDaily').onclick = guard(() => this.daily());
       $('strip').onclick = guard(() => this.album());
+      $('modeBtn').onclick = guard(() => this.modes());
+      $('rankChip').onclick = guard(() => this.profile());
       document.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); this.onBack(); } });
       $('spiceBtn').onclick = () => { if (scene.useSpice()) { N.Sfx.click(); this.toast('Golden Spice loaded. It upgrades any dish it touches.'); } };
       $('ui').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { b.blur(); } });
@@ -42,7 +44,16 @@
       const s = this.scene; if (!s || s.score == null) return;
       const d = D();
       $('score').textContent = fmt(s.score);
-      $('best').textContent = fmt(Math.max(d.best, s.score));
+      const ref = s.bestRef ? s.bestRef() : d.best;
+      $('bestLbl').textContent = s.mode === 'daily' ? 'TODAY' : s.mode === 'rush' ? 'RUSH BEST' : 'BEST';
+      $('best').textContent = fmt(Math.max(ref, s.score));
+      const bar = $('bestBar'), beat = ref > 0 && s.score > ref;
+      bar.firstElementChild.style.width = (ref > 0 ? Math.min(100, (s.score / ref) * 100) : 0) + '%';
+      bar.classList.toggle('beat', beat); $('bestRow').classList.toggle('beat', beat);
+      $('rankName').textContent = N.Meta.rank().name;
+      $('strip').hidden = s.mode !== 'classic'; $('orders').hidden = s.mode !== 'rush'; $('medalRow').hidden = s.mode !== 'daily';
+      if (s.mode === 'daily') this.renderMedals(s);
+      if (s.mode !== 'rush') $('modeName').textContent = N.MODES[s.mode].short;
       $('coins').textContent = fmt(d.coins);
       $('gems').textContent = fmt(d.gems);
       if (s.next) { const src = this.urls[s.keyOf(s.next)]; if ($('nextImg').getAttribute('src') !== src) $('nextImg').src = src; $('nextIce').hidden = !s.next.frozen; }
@@ -70,11 +81,78 @@
       const h = $('hint'); h.classList.add('out'); setTimeout(() => { h.hidden = true; }, 500);
     },
 
+    /* ---------- per-mode HUD pieces (called ~5×/s while playing) */
+    tick(s) {
+      if (s.mode !== 'rush') return;
+      const sec = Math.max(0, Math.ceil(s.rushLeft / 1000)), btn = $('modeBtn');
+      $('modeName').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      btn.classList.toggle('hurry', sec <= 10);
+      const box = $('orders'), ids = s.orders.map(o => o.id).join(',');
+      if (box.dataset.ids !== ids) {
+        box.dataset.ids = ids;
+        box.innerHTML = s.orders.length ? s.orders.map(o => `<div class="order" data-id="${o.id}"><i class="ring"><img src="${this.urls['food' + o.tier]}" alt=""></i><span><b>${esc(N.TIERS[o.tier].name)}</b><em>+${o.coins}<i class="coin"></i></em></span></div>`).join('')
+          : '<p class="wait">Orders coming…</p>';
+      }
+      for (const o of s.orders) {
+        const el = box.querySelector(`[data-id="${o.id}"]`); if (!el) continue;
+        const p = Math.max(0, o.left / o.ttl); el.style.setProperty('--p', p.toFixed(3)); el.classList.toggle('late', p < 0.3);
+      }
+    },
+    renderMedals(s) {
+      const box = $('medalRow'), sp = N.Meta.special();
+      const html = N.MEDALS.slice(1).map((m, i) => `<span class="mchip m${i + 1}${Math.max(s.score, sp.best) >= m.score ? ' got' : ''}"><i class="medal"></i>${fmt(m.score / 1000)}k</span>`).join('')
+        + `<span class="mstreak" title="Medal streak">${sp.streak}d</span>`;
+      if (box.innerHTML !== html) box.innerHTML = html;
+    },
+    flash() { const w = $('wrap'); w.classList.remove('flash'); void w.offsetWidth; w.classList.add('flash'); },
+
+    /* ---------- sharing */
+    async shareMoment(kind, data) {
+      this.showOver('<div class="spin"></div><p>Plating your Flex Card…</p>');
+      await new Promise(r => setTimeout(r, 30));
+      let res = 'failed';
+      try { res = await N.Share.share(kind, data); } catch (e) {}
+      this.hideOver();
+      this.toast({ shared: 'Shared! Thanks for spreading the feast.', downloaded: 'Card saved to your downloads.', cancelled: 'Share cancelled.', failed: "Couldn't share right now. Try again in a moment." }[res] || 'Done.');
+      return res;
+    },
+
+    /* ---------- modes */
+    modes() {
+      const d = D(), sp = N.Meta.special(), s = this.scene;
+      const medalName = sp.medal ? N.MEDALS[sp.medal].name : 'No medal yet';
+      const card = (k, art, stat) => `<div class="item mode${s.mode === k ? ' on' : ''}"><div class="mart">${art}</div><div><h3>${esc(N.MODES[k].name)}</h3><span>${esc(N.MODES[k].blurb)}</span><em>${stat}</em></div>
+        <button type="button" class="btn primary play" data-mode="${k}">Play</button></div>`;
+      const html = `<div class="list">
+        ${card('classic', `<img src="${this.urls.food7}" alt="">`, `Best ${fmt(d.best)}`)}
+        ${card('rush', `<img src="${this.urls.food5}" alt=""><b class="badge">90s</b>`, `Best ${fmt(d.bestRush)}`)}
+        ${card('daily', `<i class="medal big m${sp.medal || 0}"></i>`, `Today: ${fmt(sp.best)} · ${medalName} · streak ${sp.streak} day${sp.streak === 1 ? '' : 's'}`)}
+      </div>${s.state === 'play' && s.score > 0 ? '<p class="fine">Starting a mode ends the current run. Coins you earned are kept.</p>' : ''}`;
+      const el = this.open({ title: 'Choose a mode', html, cls: 'wide' });
+      el.querySelectorAll('.play').forEach(b => { b.onclick = () => { N.Sfx.click(); this.close(); this.scene.newRun(b.dataset.mode); this.toast(`${N.MODES[b.dataset.mode].name}: go!`); }; });
+    },
+
+    /* ---------- Chef Rank / profile */
+    profile() {
+      const d = D(), r = N.Meta.rank(), sp = N.Meta.special(), st = d.stats;
+      const stat = (k, v) => `<div><small>${k}</small><strong>${v}</strong></div>`;
+      this.open({ title: 'Chef Profile', cls: 'wide', html: `
+        <div class="rankcard"><i class="star big"></i><div><h3>${esc(r.name)}</h3>
+          <div class="bar"><i style="width:${(r.pct * 100).toFixed(1)}%"></i></div>
+          <span>${r.next ? `${fmt(r.total)} / ${fmt(r.next.at)} lifetime points to <b>${esc(r.next.name)}</b>` : `${fmt(r.total)} lifetime points. Top rank reached!`}</span></div></div>
+        <div class="stats six">${stat('GAMES', fmt(st.games))}${stat('CLASSIC BEST', fmt(d.best))}${stat('RUSH BEST', fmt(d.bestRush))}
+          ${stat('BEST CHAIN', 'x' + st.bestChain)}${stat('ORDERS FILLED', fmt(st.ordersFilled))}${stat('DISHES', d.discovered.filter(Boolean).length + '/11')}</div>
+        <h4>Daily Special medals</h4>
+        <div class="medals"><span><i class="medal m3"></i>${d.medalTotals.gold}</span><span><i class="medal m2"></i>${d.medalTotals.silver}</span><span><i class="medal m1"></i>${d.medalTotals.bronze}</span>
+          <span>Streak <b>${sp.streak}</b> (best ${d.medalStreak.best})</span></div>
+        <div class="ranks">${N.RANKS.map((x, i) => `<span class="${i <= r.index ? 'on' : ''}">${esc(x.name)}</span>`).join('')}</div>` });
+    },
+
     /* ---------- non-blocking discovery card */
     discovery(tier, gems) {
       const t = N.TIERS[tier], el = $('disc');
       el.innerHTML = `<img src="${this.urls['food' + tier]}" alt=""><div><b>NEW DISH DISCOVERED!</b><span>${esc(t.name)} · <i class="gem"></i> +${gems}</span></div>
-        <button type="button" class="mini" id="discAd">Watch Ad ×2</button>`;
+        <div class="discbtns"><button type="button" class="mini" id="discAd">Watch Ad ×2</button><button type="button" class="mini share" id="discShare" aria-label="Share this dish">Share</button></div>`;
       this.grantDisc = gems; N.Meta.grant({ gems });
       el.hidden = false; el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
       N.Sfx.chime(); N.Haptics.fire('success');
@@ -84,6 +162,7 @@
         else btn.disabled = false;
         this.discT = setTimeout(() => this.hideDisc(), 2200);
       };
+      $('discShare').onclick = async () => { clearTimeout(this.discT); await this.shareMoment('dish', { tier }); this.discT = setTimeout(() => this.hideDisc(), 1500); };
       clearTimeout(this.discT); this.discT = setTimeout(() => this.hideDisc(), 6000);
       this.refresh();
     },
@@ -342,23 +421,36 @@
     },
 
     /* ---------- game over flow */
-    gameOver({ isBest }) {
-      const s = this.scene, d = D(), canRevive = !s.revived;
+    gameOver({ isBest, daily = null, reason = 'overflow' }) {
+      if (daily) this.lastDaily = daily; daily = daily || this.lastDaily;
+      if (isBest) this.lastBest = true;
+      const s = this.scene, d = D(), canRevive = !s.revived && reason === 'overflow', best = s.bestRef();
+      const showMedal = s.mode === 'daily' && daily && daily.medal > 0, showBest = !!this.lastBest && s.score > 0;
       const acts = [];
       if (canRevive) acts.push({ id: 'reviveBtn', label: 'REVIVE (Watch Ad)', kind: 'primary', onClick: async () => {
         this.inEndFlow = true; this.close(); this.inEndFlow = false; if (await this.rewarded('revive')) { s.revive(); } else this.gameOver({ isBest: false }); } });
       if (!s.doubled && s.runCoins > 0) acts.push({ id: 'doubleBtn', label: `2x Coins (Watch Ad) <small>+${fmt(s.runCoins)}</small>`, kind: 'jade', onClick: async () => {
         this.inEndFlow = true; this.close(); this.inEndFlow = false; if (await this.rewarded('double_coins')) { s.doubled = true; this.justRewarded = true; N.Meta.grant({ coins: s.runCoins }); s.runCoins *= 2; this.toast('Coins doubled!'); }
         this.gameOver({ isBest: false }); } });
+      if (showMedal) acts.push({ id: 'shareBtn', label: 'Share my medal', kind: 'jade', onClick: () => this.shareMoment('medal', { medal: daily.medal, score: Math.max(s.score, N.Meta.special().best), streak: daily.streak }) });
+      else if (showBest) acts.push({ id: 'shareBtn', label: 'Share my score', kind: 'jade', onClick: () => this.shareMoment('best', { score: s.score, mode: s.mode }) });
       acts.push({ id: 'againBtn', label: 'Play again', kind: canRevive ? 'ghost' : 'primary', onClick: () => this.endRun() });
-      this.open({ title: isBest ? 'New best feast!' : 'The steamer overflowed!', closable: false, onBack: () => {},
-        text: canRevive ? 'Watch an ad to clear the top 30% of dishes and keep cooking. You can revive once per run.' : 'Your stall is closing for the night.',
-        html: `<div class="stats"><div><small>SCORE</small><strong>${fmt(s.score)}</strong></div><div><small>BEST</small><strong>${fmt(d.best)}</strong></div><div><small>COINS</small><strong>+${fmt(s.runCoins)}</strong></div></div>
-          ${s.fx.runBonusCoins ? `<p class="fine">Includes +${s.fx.runBonusCoins} Golden Ladle bonus.</p>` : ''}`,
+      acts.push({ id: 'modeBtn2', label: 'Change mode', kind: 'ghost', onClick: () => { this.endRun(true); } });
+      const title = reason === 'time' ? "Time's up!" : (isBest || this.lastBest) ? 'New best feast!' : 'The steamer overflowed!';
+      const sub = reason === 'time' ? `You filled ${s.runOrders} order${s.runOrders === 1 ? '' : 's'}.`
+        : canRevive ? 'Watch an ad to clear the top 30% of dishes and keep cooking. You can revive once per run.' : 'Your stall is closing for the night.';
+      const medalHtml = showMedal ? `<div class="medalwin"><i class="medal big m${daily.medal}"></i><div><b>${esc(N.MEDALS[daily.medal].name)}</b>
+          <span>${daily.improved ? `New today! +${fmt(daily.reward.coins)} coins${daily.reward.gems ? `, +${daily.reward.gems} gems` : ''}` : 'Your best medal today'} · streak ${daily.streak}</span></div></div>`
+        : (s.mode === 'daily' ? `<p class="fine">Reach ${fmt(N.MEDALS[1].score)} for Bronze, ${fmt(N.MEDALS[2].score)} for Silver, ${fmt(N.MEDALS[3].score)} for Gold.</p>` : '');
+      if (showMedal && daily.improved) { N.Sfx.medal(); daily.improved = false; }
+      this.open({ title, closable: false, onBack: () => {}, text: sub,
+        html: `<div class="stats"><div><small>SCORE</small><strong>${fmt(s.score)}</strong></div><div><small>${s.mode === 'daily' ? 'TODAY' : 'BEST'}</small><strong>${fmt(Math.max(best, s.score))}</strong></div><div><small>COINS</small><strong>+${fmt(s.runCoins)}</strong></div></div>
+          ${medalHtml}${s.fx.runBonusCoins ? `<p class="fine">Includes +${s.fx.runBonusCoins} Golden Ladle bonus.</p>` : ''}`,
         actions: acts });
     },
-    async endRun() {
+    async endRun(chooseMode = false) {
       const d = D(), s = this.scene;
+      this.lastDaily = null; this.lastBest = false;
       d.runs++; d.declines++; N.Save.save();
       this.inEndFlow = true; this.close(); this.inEndFlow = false;
       const offer = d.runs === 3 && !d.starterBundleBought && !d.starterOfferShown;
@@ -367,6 +459,7 @@
       if (offer) { d.starterOfferShown = true; N.Save.save(); s.newRun(); this.starterOffer(); return; }
       if (adDue) await this.interstitial('game_over');
       s.newRun();
+      if (chooseMode) this.modes();
     },
     starterOffer() {
       this.open({ title: 'Starter Bundle', cls: 'offer',

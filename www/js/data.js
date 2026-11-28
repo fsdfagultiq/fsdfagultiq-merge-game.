@@ -10,6 +10,7 @@ window.NMM = window.NMM || {};
   N.DANGER_Y = N.BOX.y + 40;
   N.HOLD_Y = 168;
   N.WILD_R = 26;
+  N.CHILI_R = 24;
   N.CFG = { DROP_COOLDOWN: 450, MIN_AGE: 1500, GRACE_MS: 3000, COMBO_WINDOW: 1500, COMBO_MAX: 5, FROZEN_SCORE: 1500, FROZEN_CHANCE: 0.1 };
   N.PHYS = { restitution: 0.25, friction: 0.06, frictionAir: 0.005, density: 0.002 };
 
@@ -95,12 +96,46 @@ window.NMM = window.NMM || {};
     { id: 'drop80',   type: 'drop',    goal: 80,   text: 'Drop 80 dishes',                  gems: 10, coins: 150 },
     { id: 'thaw2',    type: 'thaw',    goal: 2,    text: 'Thaw 2 Frozen Dumplings',         gems: 20, coins: 250 },
     { id: 'spice2',   type: 'wild',    goal: 2,    text: 'Merge with 2 Golden Spice orbs',  gems: 15, coins: 200 },
+    { id: 'order5',   type: 'order',   goal: 5,    text: 'Fill 5 orders in Order Rush',     gems: 20, coins: 250 },
+    { id: 'chain3',   type: 'chain',   goal: 3,    text: 'Make a CHAIN ×3 from one drop',   gems: 15, coins: 200 },
   ];
 
   // 7-day login streak
   N.STREAK = [
     { coins: 100 }, { gems: 20 }, { wild: 1 }, { coins: 300 }, { gems: 40 }, { wild: 2 }, { gems: 100, coins: 500, wild: 1 },
   ];
+
+  /* ---------- game modes */
+  N.MODES = {
+    classic: { name: 'Classic Endless', short: 'Classic', blurb: 'The original. Cook bigger and bigger dishes until the steamer overflows.' },
+    rush:    { name: 'Order Rush',      short: 'Rush',    blurb: '90 seconds. Cook the dishes customers order before their tickets run out.' },
+    daily:   { name: 'Daily Special',   short: 'Daily',   blurb: "Everyone gets the same drops today. Score for Bronze, Silver or Gold." },
+  };
+  N.MODE_ORDER = ['classic', 'rush', 'daily'];
+  N.RUSH = { DURATION: 90000, MISS_PENALTY: 5000, MAX_ORDERS: 3, NEXT_DELAY: 1200 };
+  N.orderFor = (tier, elapsed) => ({                // tickets get a little longer for bigger dishes
+    tier, ttl: 16000 + tier * 3500 - Math.min(4000, elapsed / 20),
+    coins: 12 * tier, gems: tier >= 6 ? 3 : 1, score: 40 * tier,
+  });
+  N.MEDALS = [null,
+    { key: 'bronze', name: 'Bronze Chef', score: 2000, reward: { coins: 60 } },
+    { key: 'silver', name: 'Silver Chef', score: 5000, reward: { coins: 120, gems: 10 } },
+    { key: 'gold',   name: 'Gold Chef',   score: 9000, reward: { coins: 200, gems: 25 } },
+  ];
+  N.CHILI_EVERY = 3000;                             // a Chili Boost joins the queue at every 3,000 points
+  N.CHILI = { RADIUS: 230, POWER: 13, FUSE: 2200 };
+
+  /* ---------- Chef Rank: lifetime score milestones */
+  N.RANKS = [
+    { name: 'Street Cart Rookie',  at: 0 },
+    { name: 'Dumpling Apprentice', at: 5000 },
+    { name: 'Noodle Slinger',      at: 20000 },
+    { name: 'Wok Master',          at: 60000 },
+    { name: 'Stall Owner',         at: 150000 },
+    { name: 'Market Star',         at: 350000 },
+    { name: 'Night Market Legend', at: 800000 },
+  ];
+  N.rankFor = total => { let r = 0; for (let i = 0; i < N.RANKS.length; i++) if (total >= N.RANKS[i].at) r = i; return r; };
 
   N.PRODUCTS = {
     remove_ads_pack: { name: 'Remove Ads + 2x Coins', desc: 'No ad breaks between runs, and every coin you earn counts double.', fallbackPrice: '$2.99' },

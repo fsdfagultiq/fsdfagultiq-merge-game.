@@ -72,6 +72,22 @@
       if (!this.ok()) return; const t = this.ctx.currentTime;
       [72, 76, 79, 84].forEach((m, i) => this.tone('sine', t + i * 0.07, [[mtof(m), 0]], 0.35, 0.18));
     },
+    chain(n) {                                  // rising arpeggio, one note higher per chain step
+      if (!this.ok()) return; const t = this.ctx.currentTime, base = 64 + Math.min(n, 8) * 2;
+      [0, 4, 7, 12].slice(0, Math.min(4, n)).forEach((iv, i) => this.tone('triangle', t + i * 0.05, [[mtof(base + iv), 0]], 0.22, 0.16));
+      if (n >= 3) this.noise(t, 0.12, 'highpass', 5000, 0.12);
+    },
+    boom() {                                    // Chili Boost shockwave
+      if (!this.ok()) return; const t = this.ctx.currentTime;
+      this.tone('sine', t, [[150, 0], [38, 0.35]], 0.4, 0.55);
+      this.noise(t, 0.3, 'lowpass', 900, 0.4, 0.7); this.noise(t + 0.02, 0.18, 'highpass', 3000, 0.18);
+    },
+    tick() { if (!this.ok()) return; this.tone('square', this.ctx.currentTime, [[1320, 0]], 0.03, 0.06); },
+    miss() { if (!this.ok()) return; const t = this.ctx.currentTime; this.tone('sawtooth', t, [[300, 0], [150, 0.25]], 0.28, 0.12); },
+    medal() {
+      if (!this.ok()) return; const t = this.ctx.currentTime;
+      [67, 72, 76, 79, 84].forEach((m, i) => this.tone('triangle', t + i * 0.08, [[mtof(m), 0]], 0.5, 0.15));
+    },
     click() { if (!this.ok()) return; const t = this.ctx.currentTime; this.tone('sine', t, [[660, 0], [520, 0.03]], 0.04, 0.12); },
   };
   const mtof = m => 440 * Math.pow(2, (m - 69) / 12);

@@ -194,6 +194,24 @@ function wildCanvas() {
   const rnd = seeded(77); for (let i = 0; i < 8; i++) { const a = rnd() * 6.28, d = r * (0.66 + rnd() * 0.2); ell(c, Math.cos(a) * d, Math.sin(a) * d, r * 0.07, r * 0.03, a, '#D62828'); }
   gloss(c, r, 0.8); return cv;
 }
+function chiliCanvas() {
+  const r = N.CHILI_R * S, pad = 10 * S, size = Math.ceil(2 * (r + pad)), cv = mkCanvas(size), c = cv.getContext('2d'); c.translate(size / 2, size / 2);
+  const g = c.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.05, 0, 0, r); g.addColorStop(0, '#FFE3B0'); g.addColorStop(0.45, '#FF7A2F'); g.addColorStop(1, '#B3121B');
+  circ(c, 0, 0, r, g, '#5C0A0E', Math.max(3, r * 0.08));
+  c.save(); c.rotate(-0.55);                                       // the pepper
+  c.beginPath(); c.moveTo(-r * 0.12, -r * 0.42); c.bezierCurveTo(r * 0.42, -r * 0.42, r * 0.38, r * 0.38, -r * 0.05, r * 0.62);
+  c.bezierCurveTo(r * 0.12, r * 0.18, -r * 0.02, -r * 0.12, -r * 0.34, -r * 0.3); c.closePath();
+  const pg = c.createLinearGradient(-r * 0.3, -r * 0.4, r * 0.3, r * 0.5); pg.addColorStop(0, '#FF5A4E'); pg.addColorStop(1, '#C1121F');
+  c.fillStyle = pg; c.fill(); c.lineWidth = r * 0.06; c.strokeStyle = '#5C0A0E'; c.stroke();
+  c.beginPath(); c.moveTo(-r * 0.22, -r * 0.38); c.quadraticCurveTo(-r * 0.32, -r * 0.62, -r * 0.12, -r * 0.7); c.lineWidth = r * 0.11; c.lineCap = 'round'; c.strokeStyle = '#2D6A4F'; c.stroke();
+  ell(c, r * 0.08, -r * 0.18, r * 0.07, r * 0.16, 0.4, 'rgba(255,255,255,.55)');
+  c.restore();
+  for (const [a, d] of [[-2.2, 0.78], [-0.4, 0.8], [1.6, 0.76], [2.7, 0.7]]) {      // sparks
+    const x = Math.cos(a) * r * d, y = Math.sin(a) * r * d, s = r * 0.1; c.fillStyle = '#FFF3C4';
+    c.beginPath(); c.moveTo(x, y - s * 1.6); c.lineTo(x + s * 0.4, y); c.lineTo(x, y + s * 1.6); c.lineTo(x - s * 0.4, y); c.closePath(); c.fill();
+  }
+  gloss(c, r, 0.55); return cv;
+}
 function iceCanvas(tier) {
   const r = TIERS[tier].r * S * 1.04, pad = 8 * S, size = Math.ceil(2 * (r + pad)), cv = mkCanvas(size), c = cv.getContext('2d'); c.translate(size / 2, size / 2);
   const g = c.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r); g.addColorStop(0, 'rgba(240,252,255,.65)'); g.addColorStop(1, 'rgba(150,210,245,.5)');
@@ -279,5 +297,5 @@ function steamerFront(th) {
 function dotCanvas() { const cv = mkCanvas(32), c = cv.getContext('2d'); const g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
   g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.5, 'rgba(255,255,255,.85)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 32, 32); return cv; }
 
-N.Art = { foodCanvas, wildCanvas, iceCanvas, bgCanvas, steamerBack, steamerFront, dotCanvas, mkCanvas, mix, seeded, circ, ell };
+N.Art = { foodCanvas, wildCanvas, chiliCanvas, iceCanvas, bgCanvas, steamerBack, steamerFront, dotCanvas, mkCanvas, mix, seeded, circ, ell };
 })(window.NMM);

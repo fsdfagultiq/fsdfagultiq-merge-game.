@@ -36,7 +36,7 @@
         const def = N.MISSION_POOL.find(p => p.id === m.id);
         if (!def || def.type !== type || m.claimed || m.progress >= def.goal) continue;
         const before = m.progress;
-        m.progress = (type === 'score' || type === 'tier') ? Math.max(m.progress, Math.min(def.goal, value)) : Math.min(def.goal, m.progress + value);
+        m.progress = (type === 'score' || type === 'tier' || type === 'chain') ? Math.max(m.progress, Math.min(def.goal, value)) : Math.min(def.goal, m.progress + value);
         if (before < def.goal && m.progress >= def.goal) completed = def;
       }
       N.Save.saveSoon();
@@ -88,6 +88,48 @@
       d.coins -= cost; d.upgrades[id] = Math.min(5, d.upgrades[id] + 1); N.Save.save(); this.changed(); return true;
     },
     effects() { return N.effects(D().upgrades); },
+
+    /* ---------- Daily Special: seed, medals, medal streak */
+    dailySeed() { return (N.Save.today() * 2654435761) >>> 0; },
+    special() {
+      const d = D(), day = N.Save.today();
+      if (d.special.day !== day) d.special = { day, best: 0, medal: 0 };
+      const ms = d.medalStreak, streak = ms.lastDay >= day - 1 ? ms.count : 0;
+      return { day, best: d.special.best, medal: d.special.medal, streak, bestStreak: ms.best };
+    },
+    medalFor(score) { let m = 0; for (let i = 1; i < N.MEDALS.length; i++) if (score >= N.MEDALS[i].score) m = i; return m; },
+    /* Records a finished Daily Special score. Rewards are granted once per medal level per day. */
+    recordDaily(score) {
+      const d = D(), sp = this.special(), medal = this.medalFor(score), prev = sp.medal;
+      d.special.best = Math.max(d.special.best, score);
+      const out = { medal, prev, improved: medal > prev, reward: { coins: 0, gems: 0 }, newBest: score > sp.best, streak: sp.streak };
+      if (medal > prev) {
+        for (let m = prev + 1; m <= medal; m++) { const r = N.MEDALS[m].reward; out.reward.coins += r.coins || 0; out.reward.gems += r.gems || 0; d.medalTotals[N.MEDALS[m].key]++; }
+        d.special.medal = medal;
+        if (prev === 0) {                                          // first medal today extends the medal streak
+          const ms = d.medalStreak;
+          ms.count = ms.lastDay === sp.day - 1 ? ms.count + 1 : (ms.lastDay === sp.day ? ms.count : 1);
+          ms.lastDay = sp.day; ms.best = Math.max(ms.best, ms.count);
+        }
+        out.streak = d.medalStreak.count;
+        this.grant(out.reward);
+      } else N.Save.save();
+      return out;
+    },
+
+    /* ---------- Chef Rank */
+    rank() {
+      const total = D().stats.totalScore, i = N.rankFor(total), next = N.RANKS[i + 1];
+      return { index: i, name: N.RANKS[i].name, total, next: next || null,
+        pct: next ? Math.min(1, (total - N.RANKS[i].at) / (next.at - N.RANKS[i].at)) : 1 };
+    },
+    /** Adds lifetime score; returns the new rank name if the player ranked up. */
+    addLifetimeScore(pts) {
+      const d = D(); d.stats.totalScore += Math.max(0, Math.round(pts));
+      const i = N.rankFor(d.stats.totalScore);
+      if (i > d.rank) { d.rank = i; N.Save.saveSoon(); this.changed(); return N.RANKS[i].name; }
+      return null;
+    },
 
     /* ---------- themes */
     buyTheme(key, currency) {

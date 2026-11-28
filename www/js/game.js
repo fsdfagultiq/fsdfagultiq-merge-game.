@@ -1,7 +1,7 @@
 /* Phaser scene: physics, merging (debounce lock), red-line grace timer, juice, faces, boosters. */
 (function (N) {
   'use strict';
-  const { W, H, S, BOX, DANGER_Y, HOLD_Y, WILD_R, CFG, PHYS, TIERS } = N;
+  const { W, H, S, BOX, DANGER_Y, HOLD_Y, WILD_R, CHILI_R, CFG, PHYS, TIERS } = N;
   const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const MBody = () => Phaser.Physics.Matter.Matter.Body;
   const FONT = 'Fredoka, Nunito, sans-serif';
@@ -19,6 +19,7 @@
         }
       }
       const wild = N.Art.wildCanvas(); tex.addCanvas('wild', wild); N.UI.urls.wild = wild.toDataURL();
+      const chili = N.Art.chiliCanvas(); tex.addCanvas('chili', chili); N.UI.urls.chili = chili.toDataURL();
       tex.addCanvas('dot', N.Art.dotCanvas());
 
       this.bgImg = this.add.image(0, 0, '__WHITE').setOrigin(0).setDepth(0);
@@ -29,6 +30,7 @@
       this.guideG = this.add.graphics().setDepth(2);
       this.ghostG = this.add.graphics().setDepth(4);
       this.dangerG = this.add.graphics().setDepth(8);
+      this.shockG = this.add.graphics().setDepth(9);
       this.timerText = this.add.text(W / 2, DANGER_Y + 74, '', { fontFamily: FONT, fontSize: '64px', fontStyle: '700', color: '#FFF8E7', stroke: '#E63946', strokeThickness: 10 })
         .setOrigin(0.5).setDepth(12).setVisible(false);
       this.timerSub = this.add.text(W / 2, DANGER_Y + 124, 'KITCHEN TIMER!', { fontFamily: FONT, fontSize: '22px', fontStyle: '700', color: '#FFD9DC', stroke: '#2C1A1D', strokeThickness: 6 })
@@ -41,7 +43,7 @@
       this.matter.world.on('collisionstart', e => this.onCollide(e, true));
       this.matter.world.on('collisionactive', e => this.onCollide(e, false));
 
-      this.pieces = new Set(); this.mergeQueue = []; this.iceMade = {}; this.pauseReasons = new Set();
+      this.pieces = new Set(); this.mergeQueue = []; this.boomQueue = []; this.iceMade = {}; this.pauseReasons = new Set();
       this.hold = this.add.image(W / 2, HOLD_Y, 'food1').setScale(1 / S).setDepth(11);
       this.holdIce = this.add.image(W / 2, HOLD_Y, 'wild').setScale(1 / S).setDepth(11).setVisible(false);
       this.aimX = W / 2;
@@ -77,24 +79,35 @@
     }
 
     /* ---------- helpers */
-    keyOf(spec) { return spec.wild ? 'wild' : 'food' + spec.tier; }
-    radiusOf(spec) { return spec.wild ? WILD_R : TIERS[spec.tier].r; }
+    keyOf(spec) { return spec.chili ? 'chili' : spec.wild ? 'wild' : 'food' + spec.tier; }
+    radiusOf(spec) { return spec.chili ? CHILI_R : spec.wild ? WILD_R : TIERS[spec.tier].r; }
+    special(spec) { return !!(spec && (spec.wild || spec.chili)); }
     iceKey(tier) { const k = 'ice' + tier; if (!this.iceMade[k]) { this.textures.addCanvas(k, N.Art.iceCanvas(tier)); this.iceMade[k] = true; } return k; }
     clampX(x, r) { return Phaser.Math.Clamp(x, BOX.x + r + 2, BOX.right - r - 2); }
-    rollTier() { let roll = Math.random() * 100; for (let t = 1; t <= 5; t++) { roll -= TIERS[t].spawn; if (roll < 0) return t; } return 1; }
+    rollTier(rand = Math.random) { let roll = rand() * 100; for (let t = 1; t <= 5; t++) { roll -= TIERS[t].spawn; if (roll < 0) return t; } return 1; }
     gen() {
+      if (this.pendingChili > 0) { this.pendingChili--; return { chili: true }; }      // Chili Boost earned at a score milestone
       this.genIndex++;
       if (this.genIndex % this.fx.spiceEvery === 0) return { wild: true };            // Golden Spice Orb cadence (Spice Jar)
-      return { tier: this.rollTier(), frozen: this.score >= CFG.FROZEN_SCORE && Math.random() < CFG.FROZEN_CHANCE };
+      // Daily Special draws food from a date-seeded RNG; the frozen roll always consumes one value so the
+      // food sequence is identical for every player on the same day.
+      const tier = this.rollTier(this.rng), f = this.rng();
+      return { tier, frozen: this.score >= CFG.FROZEN_SCORE && f < CFG.FROZEN_CHANCE };
     }
 
-    newRun() {
+    newRun(mode) {
       for (const p of [...this.pieces]) this.removePiece(p);
-      this.mergeQueue = [];
+      this.mergeQueue = []; this.boomQueue = [];
+      this.mode = N.MODES[mode] ? mode : (this.mode || 'classic');
+      N.Save.data.lastMode = this.mode;
+      this.rng = this.mode === 'daily' ? N.Art.seeded(N.Meta.dailySeed()) : Math.random;
       this.fx = N.Meta.effects();
+      this.chain = 0; this.pendingChili = 0; this.nextChiliAt = N.CHILI_EVERY; this.bestNoticed = false; this.endReason = null;
+      this.rushLeft = N.RUSH.DURATION; this.orders = []; this.nextOrderAt = 0; this.orderSeq = 0; this.lastRushSec = 99; this.runOrders = 0; this.uiTickAt = 0;
+      this.shockG.clear();
       Object.assign(this, {
         score: 0, runCoins: 0, combo: 0, lastMergeAt: -1e9, genIndex: 0, tossFree: this.fx.freeToss, swapFree: this.fx.freeSwap,
-        revived: false, doubled: false, bonusGiven: false, countdown: null, playClock: 0, nextDropAt: 0, dangerSuspendUntil: 0,
+        revived: false, doubled: false, bonusGiven: false, countedGame: false, countdown: null, playClock: 0, nextDropAt: 0, dangerSuspendUntil: 0,
         runMaxTier: 0, runMerges: 0, runFevers: 0, state: 'play',
       });
       this.current = this.gen(); this.next = this.gen();
@@ -109,9 +122,9 @@
       body.isMerging = false;                                                          // merge debounce lock flag
       const sprite = this.add.image(x, y, this.keyOf(spec)).setScale(1 / S).setDepth(5);
       let ice = null;
-      const frozen = !!(spec.frozen && !spec.wild);
+      const frozen = !!(spec.frozen && !this.special(spec));
       if (frozen) { ice = this.add.image(x, y, this.iceKey(spec.tier)).setScale(1 / S).setDepth(6); sprite.setTint(0xd2efff); }
-      const p = { body, sprite, ice, tier: spec.wild ? 0 : spec.tier, wild: !!spec.wild, frozen, r, born: this.playClock,
+      const p = { body, sprite, ice, tier: this.special(spec) ? 0 : spec.tier, wild: !!spec.wild, chili: !!spec.chili, frozen, r, born: this.playClock,
         face: 'n', nextBlink: this.playClock + 1500 + Math.random() * 4000, blinkUntil: 0 };
       body.piece = p; this.pieces.add(p); return p;
     }
@@ -127,7 +140,8 @@
       if (this.playClock < this.nextDropAt || !this.current) return;
       const spec = this.current, r = this.radiusOf(spec);
       this.spawn(spec, this.clampX(this.aimX, r), HOLD_Y);
-      if (!spec.wild && spec.tier <= 4) N.Meta.discover(spec.tier);
+      this.chain = 0;                                                                  // a Chain Reaction counts merges from one drop
+      if (!this.special(spec) && spec.tier <= 4) N.Meta.discover(spec.tier);
       this.nextDropAt = this.playClock + CFG.DROP_COOLDOWN;
       this.current = this.next; this.next = this.gen();
       N.Save.data.stats.drops++; N.Meta.track('drop');
@@ -136,7 +150,7 @@
     }
     useSpice() {
       const d = N.Save.data;
-      if (this.state !== 'play' || this.isPaused() || d.wildBank <= 0 || this.current.wild) return false;
+      if (this.state !== 'play' || this.isPaused() || d.wildBank <= 0 || this.special(this.current)) return false;
       d.wildBank--; N.Save.save(); this.current = { wild: true }; N.UI.refresh(); return true;
     }
     toss() {
@@ -151,13 +165,13 @@
       this.boosterUsed();
     }
     swap() {
-      if (this.current.wild) return false;
+      if (this.special(this.current)) return false;
       const old = this.current.tier; let t = this.rollTier(), n = 0;
       while (t === old && n++ < 20) t = this.rollTier();
       this.current = { tier: t }; N.Sfx.tap(3); this.boosterUsed(); N.UI.refresh(); return true;
     }
     eatSmall() {
-      const small = [...this.pieces].filter(p => !p.wild && p.tier <= 2 && !p.body.isMerging);
+      const small = [...this.pieces].filter(p => !p.wild && !p.chili && p.tier <= 2 && !p.body.isMerging);
       let pts = 0;
       for (const p of small) { this.burst(p.body.position.x, p.body.position.y, p.tier, 6); pts += TIERS[p.tier].score; this.removePiece(p); }
       this.addScore(pts); N.Sfx.eat(); N.Haptics.fire('light');
@@ -165,7 +179,21 @@
       this.boosterUsed(); N.UI.refresh();
     }
     boosterUsed() { N.Save.data.stats.boosters++; N.Meta.track('booster'); }
-    addScore(pts) { this.score += pts; N.Meta.track('score', this.score); }
+    addScore(pts) {
+      this.score += pts; N.Meta.track('score', this.score);
+      const up = N.Meta.addLifetimeScore(pts);
+      if (up) { N.UI.toast(`Chef Rank up: ${up}!`); N.Sfx.medal(); }
+      while (this.score >= this.nextChiliAt) {                                          // Chili Boost milestones
+        this.pendingChili++; this.nextChiliAt += N.CHILI_EVERY;
+        this.floatText(W / 2, BOX.y + 110, 'CHILI BOOST READY!', '#FF7A2F', 30);
+      }
+      const ref = this.bestRef();
+      if (!this.bestNoticed && ref > 0 && this.score > ref) {                           // Best Score milestone
+        this.bestNoticed = true;
+        this.floatText(W / 2, BOX.y + 150, 'NEW BEST!', '#FFD166', 44); N.Sfx.chime(); N.Haptics.fire('success');
+      }
+    }
+    bestRef() { const d = N.Save.data; return this.mode === 'rush' ? d.bestRush : this.mode === 'daily' ? N.Meta.special().best : d.best; }
 
     /* ---------- collisions & merging */
     onCollide(e, isStart) {
@@ -173,13 +201,14 @@
       for (const pair of e.pairs) {
         const a = pair.bodyA.parent || pair.bodyA, b = pair.bodyB.parent || pair.bodyB;
         if (isStart) { const rv = Math.hypot(a.velocity.x - b.velocity.x, a.velocity.y - b.velocity.y); if (rv > 1.5) N.Sfx.tap(rv); }
+        for (const q of [a.piece, b.piece]) if (q && q.chili && !q.body.isMerging && this.playClock - q.born > 60) { q.body.isMerging = true; this.boomQueue.push(q); }
         if (a.piece && b.piece) this.tryMerge(a, b);
       }
     }
     tryMerge(a, b) {
       if (a.isMerging || b.isMerging) return;                                          // DEBOUNCE LOCK
       const pa = a.piece, pb = b.piece;
-      if (pa.frozen || pb.frozen) return;                                              // ice blocks merging
+      if (pa.frozen || pb.frozen || pa.chili || pb.chili) return;                     // ice blocks merging; chili never merges
       let result, anchor = null;
       if (pa.wild && pb.wild) return;
       if (pa.wild || pb.wild) { const o = pa.wild ? pb : pa; if (o.tier < 1 || o.tier > 10) return; result = o.tier + 1; anchor = o; }
@@ -189,6 +218,7 @@
       this.mergeQueue.push({ pa, pb, result, anchor });
     }
     processMerges() {
+      if (this.boomQueue.length) { const bq = this.boomQueue; this.boomQueue = []; for (const p of bq) if (this.pieces.has(p)) this.explode(p); }
       if (!this.mergeQueue.length) return;
       const q = this.mergeQueue; this.mergeQueue = [];
       for (const m of q) {
@@ -205,7 +235,8 @@
       this.combo = (now - this.lastMergeAt <= this.fx.comboWindow) ? Math.min(CFG.COMBO_MAX, this.combo + 1) : 1;   // Wok Fever: comboCount 1..5
       this.lastMergeAt = now;
       const mult = this.combo, fever = this.combo > 1, fxTier = Math.min(result, 11);
-      let pts, coins;
+      this.chain++;                                                                     // Chain Reaction within one drop
+      let pts, coins, served = null;
       if (result > 11) {
         pts = 4096 * mult; coins = 300 * mult;
         this.floatText(x, y - 60, 'NIGHT MARKET FEAST!', '#FFD166', 40); this.burst(x, y, 11, 30);
@@ -215,7 +246,9 @@
         this.squashPop(np.sprite);
         pts = TIERS[result].score * mult; coins = TIERS[result].coins * mult;
         this.burst(x, y, fxTier);
+        if (this.mode === 'rush') served = this.serveOrder(np);
       }
+      if (this.chain >= 2) pts += Math.round(pts * 0.1 * (this.chain - 1));                // chain bonus: +10% per step
       pts = Math.round(pts * this.fx.scoreMult);
       coins = Math.round(coins * this.fx.coinMult * (d.adsRemoved ? 2 : 1));
       this.addScore(pts); this.runCoins += coins; d.coins += coins;
@@ -229,6 +262,8 @@
       N.Haptics.fire(this.combo >= 3 ? 'medium' : 'light');
       this.floatText(x, y - 10, '+' + pts.toLocaleString(), '#FFF8E7', 26 + Math.min(fxTier, 8) * 2);
       if (fever) { this.floatText(x, y - 52, `x${mult} WOK FEVER!`, '#FF8A3D', 30); N.UI.fever(mult); }
+      if (this.chain >= 2) this.chainCallout(x, y);
+      if (served) this.orderFilled(served, x, y);
       if (viaWild) this.floatText(x, y + 30, 'SPICED UP!', '#FFD166', 22);
       if ((fxTier >= 6 || fever) && !REDUCED) this.cameras.main.shake(160, fxTier >= 9 ? 0.009 : 0.004);
       this.thawNear(x, y, result <= 11 ? TIERS[result].r : 124);
@@ -273,24 +308,116 @@
     }
 
     /* ---------- game over / revive */
-    gameOver() {
+    gameOver(reason = 'overflow') {
       const d = N.Save.data;
+      this.endReason = reason;
       this.state = 'over'; this.countdown = null; this.timerText.setVisible(false); this.timerSub.setVisible(false);
       this.matter.world.pause();
       if (!this.bonusGiven && this.fx.runBonusCoins) { this.bonusGiven = true; this.runCoins += this.fx.runBonusCoins; d.coins += this.fx.runBonusCoins; }
-      const isBest = this.score > d.best; if (isBest) d.best = this.score; N.Save.save();
+      let isBest = false, daily = null;
+      if (this.mode === 'classic') { isBest = this.score > d.best; if (isBest) d.best = this.score; }
+      else if (this.mode === 'rush') { isBest = this.score > d.bestRush; if (isBest) d.bestRush = this.score; }
+      else { daily = N.Meta.recordDaily(this.score); isBest = daily.newBest; }
+      if (!this.countedGame) { this.countedGame = true; d.stats.games++; }
+      N.Save.save();
       N.Haptics.fire('heavy');
-      N.UI.gameOver({ isBest });
+      N.UI.gameOver({ isBest, daily, reason });
     }
     revive() {
       this.revived = true;
       const sorted = [...this.pieces].sort((a, b) => a.body.position.y - b.body.position.y);
       const n = Math.ceil(sorted.length * 0.3);
-      for (const p of sorted.slice(0, n)) { this.burst(p.body.position.x, p.body.position.y, p.wild ? 1 : p.tier, 10); this.removePiece(p); }
+      for (const p of sorted.slice(0, n)) { this.burst(p.body.position.x, p.body.position.y, p.tier || 1, 10); this.removePiece(p); }
       this.countdown = null; this.dangerSuspendUntil = this.playClock + 1500; this.timerText.setVisible(false); this.timerSub.setVisible(false);
+      if (this.mode === 'rush' && this.rushLeft < 15000) this.rushLeft = 15000;       // revive in Rush gives a little time back
       this.state = 'play'; this.setPause('none', false);
       N.Sfx.eat(); this.floatText(W / 2, BOX.y + 160, 'REVIVED!', '#52B788', 40);
       N.UI.refresh();
+    }
+
+    /* ---------- Chain Reaction callout: escalating size, colour, sound and shake */
+    chainCallout(x, y) {
+      const n = this.chain, cols = ['#FFD166', '#FF8A3D', '#FF4FD8', '#3EF2FF', '#7CFF6B'];
+      this.floatText(x, y - 92, `CHAIN x${n}!`, cols[Math.min(n - 2, cols.length - 1)], Math.min(30 + n * 6, 60));
+      N.Sfx.chain(n); N.Haptics.fire(n >= 3 ? 'medium' : 'light');
+      if (n >= 3 && !REDUCED) this.cameras.main.shake(120 + n * 30, Math.min(0.004 + n * 0.0015, 0.012));
+      if (n >= 3) {
+        const em = this.add.particles(x, y, 'dot', { speed: { min: 260, max: 420 }, angle: { min: 0, max: 360 }, lifespan: 420, scale: { start: 0.35, end: 0 },
+          tint: [0xFFD166, 0xFF8A3D, 0xFFF8E7], emitting: false }).setDepth(9);
+        em.explode(10 + n * 4); this.time.delayedCall(600, () => em.destroy());
+      }
+      const d = N.Save.data; if (n > d.stats.bestChain) d.stats.bestChain = n;
+      N.Meta.track('chain', n);
+    }
+
+    /* ---------- Chili Boost: directional shockwave that frees jammed pieces */
+    explode(p) {
+      const x = p.body.position.x, y = p.body.position.y, R = N.CHILI.RADIUS, B = MBody();
+      this.removePiece(p);
+      let moved = 0;
+      for (const q of this.pieces) {
+        const dx = q.body.position.x - x, dy = q.body.position.y - y, dist = Math.hypot(dx, dy);
+        if (dist > R + q.r) continue;
+        const k = 1 - Math.min(1, dist / (R + q.r)), len = dist || 1;
+        const push = N.CHILI.POWER * (0.35 + 0.65 * k) * Math.min(1.2, 40 / q.r + 0.55);
+        B.setVelocity(q.body, { x: q.body.velocity.x + (dx / len) * push, y: Math.min(q.body.velocity.y, 0) + (dy / len) * push * 0.35 - push * 0.85 });   // always lifts: frees the jam under it too
+        B.setAngularVelocity(q.body, (Math.random() - 0.5) * 0.25); moved++;
+      }
+      this.dangerSuspendUntil = Math.max(this.dangerSuspendUntil, this.playClock + 1500);
+      this.countdown = null; this.timerText.setVisible(false); this.timerSub.setVisible(false);
+      const ring = { r: 10, a: 1 }, g = this.shockG;
+      this.tweens.add({ targets: ring, r: R, a: 0, duration: 420, ease: 'Cubic.easeOut',
+        onUpdate: () => { g.clear(); g.lineStyle(10, 0xFF7A2F, ring.a); g.strokeCircle(x, y, ring.r); g.lineStyle(4, 0xFFF3C4, ring.a); g.strokeCircle(x, y, ring.r * 0.82); },
+        onComplete: () => g.clear() });
+      const em = this.add.particles(x, y, 'dot', { speed: { min: 200, max: 520 }, angle: { min: 0, max: 360 }, lifespan: 500, scale: { start: 0.7, end: 0 },
+        tint: [0xFF7A2F, 0xD62828, 0xFFF3C4], emitting: false }).setDepth(9);
+      em.explode(36); this.time.delayedCall(700, () => em.destroy());
+      N.Sfx.boom(); N.Haptics.fire('heavy'); if (!REDUCED) this.cameras.main.shake(260, 0.012);
+      this.floatText(x, y - 40, 'CHILI BOOST!', '#FF7A2F', 36);
+      return moved;
+    }
+
+    /* ---------- Order Rush */
+    rushTick(delta) {
+      this.rushLeft -= delta;
+      const elapsed = N.RUSH.DURATION - this.rushLeft;
+      for (const o of [...this.orders]) { o.left -= delta; if (o.left <= 0) this.missOrder(o); }
+      const max = elapsed < 30000 ? 2 : N.RUSH.MAX_ORDERS;
+      if (this.orders.length < max && this.playClock >= this.nextOrderAt) this.spawnOrder(elapsed);
+      const sec = Math.ceil(this.rushLeft / 1000);
+      if (sec <= 10 && sec < this.lastRushSec && sec > 0) { this.lastRushSec = sec; N.Sfx.tick(); }
+      if (this.rushLeft <= 0 && this.state === 'play') { this.rushLeft = 0; this.gameOver('time'); }
+    }
+    spawnOrder(elapsed) {
+      const pool = [3, 4, 5]; if (elapsed > 25000) pool.push(6); if (elapsed > 55000) pool.push(7);
+      const free = pool.filter(t => !this.orders.some(o => o.tier === t)), tier = free[Math.floor(Math.random() * free.length)] || 3;
+      const o = Object.assign(N.orderFor(tier, elapsed), { id: ++this.orderSeq }); o.left = o.ttl;
+      this.orders.push(o); this.nextOrderAt = this.playClock + N.RUSH.NEXT_DELAY; N.UI.tick(this);
+    }
+    serveOrder(np) {
+      const cands = this.orders.filter(o => o.tier === np.tier).sort((a, b) => a.left - b.left);
+      if (!cands.length) return null;
+      const o = cands[0]; this.orders.splice(this.orders.indexOf(o), 1);
+      const fly = this.add.image(np.sprite.x, np.sprite.y, 'food' + np.tier).setScale(1 / S).setDepth(12);    // the dish leaves the steamer: relief boost
+      this.removePiece(np);
+      this.tweens.add({ targets: fly, x: W / 2, y: 118, scale: 0.18 / S * 2, alpha: 0.2, duration: 480, ease: 'Cubic.easeIn', onComplete: () => fly.destroy() });
+      this.nextOrderAt = this.playClock + N.RUSH.NEXT_DELAY;
+      return o;
+    }
+    orderFilled(o, x, y) {
+      const d = N.Save.data, coins = Math.round(o.coins * this.fx.coinMult * (d.adsRemoved ? 2 : 1));
+      d.coins += coins; d.gems += o.gems; this.runCoins += coins; this.runOrders++; d.stats.ordersFilled++;
+      this.addScore(o.score);
+      N.Meta.track('order');
+      this.floatText(x, y + 28, `ORDER UP! +${o.score}`, '#7CFF6B', 30);
+      N.Sfx.chime(); N.Haptics.fire('success'); N.UI.tick(this); N.Save.saveSoon();
+    }
+    missOrder(o) {
+      this.orders.splice(this.orders.indexOf(o), 1);
+      this.rushLeft -= N.RUSH.MISS_PENALTY; N.Save.data.stats.ordersMissed++;
+      this.nextOrderAt = this.playClock + N.RUSH.NEXT_DELAY;
+      this.floatText(W / 2, BOX.y + 70, `ORDER MISSED  -${N.RUSH.MISS_PENALTY / 1000}s`, '#FF5A5F', 30);
+      N.Sfx.miss(); N.Haptics.fire('warning'); N.UI.tick(this); N.UI.flash();
     }
 
     /* ---------- landing prediction for the ghost ring */
@@ -311,6 +438,7 @@
       for (const p of this.pieces) {
         const pos = p.body.position; p.sprite.setPosition(pos.x, pos.y).setRotation(p.body.angle);
         if (p.ice) p.ice.setPosition(pos.x, pos.y);
+        if (p.chili) { if (clock - p.born > N.CHILI.FUSE && !p.body.isMerging) { p.body.isMerging = true; this.boomQueue.push(p); } continue; }
         if (p.wild) continue;
         // faces: surprised when falling fast or above the red line, occasional blink at rest
         const v = p.body.velocity, fast = v.y > 6.5 || Math.abs(v.x) > 7;
@@ -347,6 +475,8 @@
       if (playing) {
         this.playClock += delta;
         this.processMerges();
+        if (this.mode === 'rush') this.rushTick(delta);
+        if (time >= this.uiTickAt) { this.uiTickAt = time + 200; N.UI.tick(this); }
         // 3-second red-line grace timer (never instant game over on drop)
         let danger = false;
         if (this.playClock >= this.dangerSuspendUntil) {
@@ -361,7 +491,7 @@
           const sec = Math.max(1, Math.ceil(this.countdown / 1000));
           if (sec < this.lastBeep) { this.lastBeep = sec; N.Sfx.beep(); N.Haptics.fire('warning'); }
           this.timerText.setText(String(sec)).setVisible(true); this.timerSub.setVisible(true);
-          if (this.countdown <= 0) this.gameOver();
+          if (this.countdown <= 0 && this.state === 'play') this.gameOver('overflow');
         } else if (this.countdown !== null) {
           this.countdown = null; this.timerText.setVisible(false); this.timerSub.setVisible(false);
         }

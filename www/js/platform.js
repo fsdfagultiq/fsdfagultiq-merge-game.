@@ -500,6 +500,46 @@
     }), 2000, null);
   }
 
+  /* --------------------------------------------------------------- share --- */
+  /** Share a PNG data URL. Native: write it to the cache dir with Filesystem, then open the Capacitor Share
+      sheet. Web: Web Share API with a file when supported, otherwise download the PNG.
+      Resolves 'shared' | 'cancelled' | 'downloaded' | 'failed'. Never rejects. */
+  function shareImage(dataUrl, opts) {
+    opts = opts || {};
+    var title = opts.title || 'Dim Sum Drop', text = opts.text || '', name = (opts.fileName || 'dim-sum-drop') + '.png';
+    var isCancel = function (e) { return /cancel|abort|dismiss/i.test(errMsg(e) + ' ' + ((e && e.name) || '')); };
+    try {
+      var Share = plugin('Share'), FS = plugin('Filesystem');
+      if (isNative && Share) {
+        var b64 = String(dataUrl).split(',')[1] || '';
+        var write = FS ? withTimeout(FS.writeFile({ path: name, data: b64, directory: 'CACHE' }), 8000, null) : Promise.resolve(null);
+        return write.then(function (r) {
+          var o = { title: title, text: text, dialogTitle: 'Share your feast' };
+          if (r && r.uri) o.files = [r.uri];
+          return Share.share(o);
+        }).then(function () { return 'shared'; }, function (e) { if (isCancel(e)) return 'cancelled'; warn('share', errMsg(e)); return 'failed'; });
+      }
+      var nav = w.navigator;
+      var toBlob = function () { return fetch(dataUrl).then(function (r) { return r.blob(); }); };
+      return toBlob().then(function (blob) {
+        var file = null; try { file = new File([blob], name, { type: 'image/png' }); } catch (e) {}
+        if (file && nav && nav.share && nav.canShare && nav.canShare({ files: [file] })) {
+          return nav.share({ files: [file], title: title, text: text }).then(function () { return 'shared'; },
+            function (e) { return isCancel(e) ? 'cancelled' : download(blob); });
+        }
+        return download(blob);
+      }).catch(function (e) { warn('share', errMsg(e)); return 'failed'; });
+    } catch (e) { warn('share', errMsg(e)); return Promise.resolve('failed'); }
+    function download(blob) {
+      try {
+        var url = URL.createObjectURL(blob), a = w.document.createElement('a');
+        a.href = url; a.download = name; a.rel = 'noopener'; w.document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        return 'downloaded';
+      } catch (e) { return 'failed'; }
+    }
+  }
+
   /* ---------------------------------------------------------------- init --- */
   var initPromise = null;
   function init() {
@@ -542,5 +582,6 @@
     onResume: onResume,
     haptic: haptic,
     onEntitlement: onEntitlement,
+    shareImage: shareImage,
   };
 })(window);

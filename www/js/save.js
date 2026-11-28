@@ -16,7 +16,11 @@
       streak: { lastClaim: -1, count: 0, lastPrompt: -1 },
       maxDay: 0,
       starterBundleBought: false, starterOfferShown: false,
-      stats: { merges: 0, drops: 0, fevers: 0, boosters: 0, bestTier: 0 },
+      stats: { merges: 0, drops: 0, fevers: 0, boosters: 0, bestTier: 0, totalScore: 0, bestChain: 0, ordersFilled: 0, ordersMissed: 0, games: 0 },
+      bestRush: 0, rank: 0, lastMode: 'classic',
+      special: { day: -1, best: 0, medal: 0 },
+      medalStreak: { count: 0, lastDay: -1, best: 0 },
+      medalTotals: { bronze: 0, silver: 0, gold: 0 },
     };
   }
   const int = (v, d, min = 0, max = 1e12) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
@@ -44,6 +48,11 @@
     d.maxDay = int(raw.maxDay, 0, 0, 1e7);
     d.starterBundleBought = bool(raw.starterBundleBought, false); d.starterOfferShown = bool(raw.starterOfferShown, false);
     const sts = obj(raw.stats); for (const k of Object.keys(d.stats)) d.stats[k] = int(sts[k], 0);
+    d.bestRush = int(raw.bestRush, 0); d.rank = int(raw.rank, 0, 0, N.RANKS.length - 1);
+    d.lastMode = N.MODES[raw.lastMode] ? raw.lastMode : 'classic';
+    const sp = obj(raw.special); d.special = { day: int(sp.day, -1, -1, 1e7), best: int(sp.best, 0), medal: int(sp.medal, 0, 0, 3) };
+    const ms2 = obj(raw.medalStreak); d.medalStreak = { count: int(ms2.count, 0), lastDay: int(ms2.lastDay, -1, -1, 1e7), best: int(ms2.best, 0) };
+    const mt = obj(raw.medalTotals); for (const k of Object.keys(d.medalTotals)) d.medalTotals[k] = int(mt[k], 0);
     return d;
   }
 
