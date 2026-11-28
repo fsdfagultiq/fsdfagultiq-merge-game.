@@ -149,7 +149,7 @@ try {
       else if (kind === 'fg') { const d = w * 0.64; x.drawImage(icFg, (w - d) / 2, (h - d) / 2 + w * 0.02, d, d); }     // adaptive safe zone (66/108)
       else if (kind === 'splash') {
         x.fillStyle = '#2C1A1D'; x.fillRect(0, 0, w, h);
-        const gl = x.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.6); gl.addColorStop(0, 'rgba(255,140,60,.25)'); gl.addColorStop(1, 'rgba(255,140,60,0)'); x.fillStyle = gl; x.fillRect(0, 0, w, h);
+        // flat background on purpose: a gradient here bloats each splash PNG to several MB of app download size
         const d = Math.min(w, h) * 0.42; x.save(); x.beginPath(); x.arc(w / 2, h / 2, d / 2, 0, Math.PI * 2); x.clip(); x.drawImage(ic, w / 2 - d / 2, h / 2 - d / 2, d, d); x.restore();
       }
       native[path] = cv.toDataURL('image/png');

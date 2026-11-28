@@ -5,7 +5,7 @@ Prepared 28 Nov 2026 for independent quality review.
 | | |
 |---|---|
 | Repository | `github.com/fsdfagultiq/fsdfagultiq-merge-game.` (private; the name ends with a dot) |
-| Branch / commit audited | `main` @ `39ffd0f` |
+| Branch / commit audited | `main` (latest commit). Code under test is `39ffd0f`; later commits only add this package and smaller splash images |
 | Playable web preview | https://claude.ai/artifact/T2qZwSSeCBMRXTm6DSq2Hy (single-file bundle of the same code; Phaser from CDN; ads and purchases simulated) |
 | Automated test log | `audit/test-results.txt` (fresh run for this package) |
 | Test screenshots | `audit/test-screenshots/` |
@@ -146,6 +146,7 @@ What the suite does not cover:
 | 1 (Phases 1–3) | Single-file build | Hidden modal blocked input; refresh crash at boot; shop purchase/restore soft-lock; stuck timer text after Toss; Space double-fire; `roundRect` polyfill; toast timer; double-tap drop; Swap discarding a wildcard. **All fixed.** |
 | 2 (Milestones 1–3) | Full repo + native config + plugin APIs | **HIGH:** game-over soft-lock through HUD buttons behind the modal (keyboard / TalkBack) → HUD made `inert` + guarded, game-over card can't be replaced. **HIGH:** pending Play purchases never delivered (auto-refunded after 3 days) → `transactionUpdated` listener with grant-once de-duplication. **MED:** already-owned non-consumable shown as a failure → delivered. **MED:** a clock set ahead froze dailies → see round 3. **MED:** "store unreachable" message impossible → `restore()` returns null. **LOW:** silent unsigned release → Gradle fails fast; Space on focused buttons; missing `ResizeObserver`; iOS `interrupted` audio. **All fixed, with regression tests.** |
 | 3 (fix verification) | Diff of round-2 fixes | Clock-correction change re-enabled a streak farm (6 claims in 5 clock cycles) → reverted to strict high-water mark (probe now: 2 claims, the legitimate one + one forward jump). A recovered consumable could be granted twice → grant-once guard. **Both fixed.** Everything else verified correct, including plugin API shapes. |
+| Audit prep | Package size | Splash PNGs used a soft gradient that compressed badly (5.2 MB each on iOS, ~2 MB on Android): about 25 MB of app download. Splash backgrounds are now flat; the repo went from ~40 MB to 17 MB. |
 
 ## 6. Deviations and judgement calls
 
